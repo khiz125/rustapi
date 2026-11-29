@@ -84,6 +84,9 @@ impl IntoResponse for AppError {
                 DomainError::SubscriptionAlreadyExists => {
                     (StatusCode::CONFLICT, &ec::SUBSCRIPTION_ALREADY_EXISTS, None)
                 }
+                DomainError::InvalidDeviceId => {
+                    (StatusCode::BAD_REQUEST, &ec::INVALID_DEVICE_ID, None)
+                }
                 DomainError::InvalidSubscription(detail) => (
                     StatusCode::BAD_REQUEST,
                     &ec::INVALID_SUBSCRIPTION,

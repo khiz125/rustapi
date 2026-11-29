@@ -59,7 +59,7 @@ where
         &self,
         input: SignUpWithMobileDeviceInput,
     ) -> Result<SignUpWithMobileDeviceOutput, UsecaseError> {
-        let device_id = DeviceId::new(input.device_id);
+        let device_id = DeviceId::new(input.device_id).map_err(UsecaseError::Domain)?;
         {
             if let Some(existing) = self
                 .user_repository
@@ -92,7 +92,7 @@ where
 
         let name = input
             .name
-            .unwrap_or_else(|| format!("user_{}", &device_id.value()[..8]));
+            .unwrap_or_else(|| format!("user_{}", &device_id.short()));
         let user_name = UserName::new(name).map_err(UsecaseError::Domain)?;
         let new_user = NewUser::new_mobile_device(user_name, device_id);
         let created = self

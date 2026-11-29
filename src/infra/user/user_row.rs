@@ -104,7 +104,8 @@ impl UserRow {
                 created_at,
                 updated_at,
             } => {
-                let device_id = DeviceId::new(device_id);
+                let device_id = DeviceId::new(device_id)
+                    .map_err(|e| RepositoryError::DataIntegrityError(e.to_string()))?;
                 (
                     AuthMethod::MobileDevice { device_id },
                     created_at,

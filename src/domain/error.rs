@@ -35,6 +35,9 @@ pub enum DomainError {
     #[error("subscription already exists")]
     SubscriptionAlreadyExists,
 
+    #[error("invalid device id")]
+    InvalidDeviceId,
+
     #[error("invalid subscription: {0}")]
     InvalidSubscription(String),
 
