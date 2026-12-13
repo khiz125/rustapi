@@ -147,7 +147,7 @@ mod tests {
             Ok(RefreshToken {
                 id: RefreshTokenId::new(1),
                 user_id: UserId::new(1),
-                token_hash: TokenHash::from_hash("hash"),
+                token_hash: TokenHash::from_hashed("hash"),
                 expires_at: chrono::Utc::now() + chrono::Duration::days(30),
                 created_at: chrono::Utc::now(),
                 revoked_at: None,

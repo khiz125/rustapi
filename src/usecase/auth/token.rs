@@ -2,6 +2,7 @@ use crate::domain::refresh_token::repository::RefreshTokenRepository;
 use crate::domain::refresh_token::vo::TokenHash;
 use crate::domain::user::vo::UserId;
 use crate::shared::auth::{Claims, JwtSecret};
+use crate::shared::constants::{ACCESS_TOKEN_TTL_SECS, REFRESH_TOKEN_TTL_DAYS};
 use crate::usecase::error::UsecaseError;
 
 use jsonwebtoken::{EncodingKey, Header, encode};
@@ -13,7 +14,7 @@ pub fn issue_token(user_id: i64, secret: &JwtSecret, plan: &str) -> Result<Strin
         .duration_since(UNIX_EPOCH)
         .map_err(|e| UsecaseError::Token(e.to_string()))?
         .as_secs()
-        + 60 * 15;
+        + ACCESS_TOKEN_TTL_SECS;
 
     let claims = Claims {
         sub: user_id,
@@ -38,7 +39,7 @@ pub async fn issue_tokens<RT: RefreshTokenRepository>(
     let access_token = issue_token(user_id.value(), jwt_secret, plan)?;
     let refresh_token = generate_refresh_token();
     let token_hash = hash_refresh_token(&refresh_token);
-    let expires_at = chrono::Utc::now() + chrono::Duration::days(30);
+    let expires_at = chrono::Utc::now() + chrono::Duration::days(REFRESH_TOKEN_TTL_DAYS);
 
     refresh_token_repository
         .create(user_id, token_hash, expires_at)
@@ -59,5 +60,5 @@ pub fn hash_refresh_token(token: &str) -> TokenHash {
     let mut hasher = Sha256::new();
     hasher.update(token.as_bytes());
     let result = hasher.finalize();
-    TokenHash::from_hash(hex::encode(result))
+    TokenHash::from_hashed(hex::encode(result))
 }

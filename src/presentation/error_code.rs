@@ -71,7 +71,7 @@ pub const SUBSCRIPTION_ALREADY_EXISTS: ErrorCode = ErrorCode {
 pub const INVALID_DEVICE_ID: ErrorCode = ErrorCode {
     code: "INVALID_DEVICE_ID",
     message: "invalid device id",
-}
+};
 
 pub const INVALID_SUBSCRIPTION: ErrorCode = ErrorCode {
     code: "INVALID_SUBSCRIPTION",

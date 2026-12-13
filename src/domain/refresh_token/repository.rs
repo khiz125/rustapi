@@ -23,4 +23,5 @@ pub trait RefreshTokenRepository: Send + Sync {
     ) -> Result<RefreshToken, RepositoryError>;
     async fn revoke(&self, id: RefreshTokenId) -> Result<(), RepositoryError>;
     async fn revoke_all_for_user(&self, user_id: UserId) -> Result<(), RepositoryError>;
+    async fn revoke_if_active(&self, id: RefreshTokenId) -> Result<bool, RepositoryError>;
 }

@@ -1,6 +1,8 @@
 use crate::domain::error::DomainError;
+use crate::presentation::constants::{REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH};
 use crate::presentation::error::AppError;
 use crate::presentation::state::AppState;
+use crate::shared::constants::REFRESH_TOKEN_TTL_DAYS;
 use crate::usecase::auth::login_with_email::LoginWithEmailInput;
 use crate::usecase::auth::logout::LogoutInput;
 use crate::usecase::auth::refresh_token::RefreshTokenInput;
@@ -68,16 +70,8 @@ pub async fn web_login(
         })
         .await?;
 
-    let cookie = Cookie::build(("refresh_token", output.refresh_token))
-        .http_only(true)
-        .secure(true)
-        .same_site(SameSite::Strict)
-        .path("/web/auth/refresh")
-        .max_age(time::Duration::days(30))
-        .build();
-
     Ok((
-        jar.add(cookie),
+        jar.add(refresh_cookie(output.refresh_token)),
         Json(WebLoginResponse {
             user_id: output.user_id,
             access_token: output.access_token,
@@ -90,21 +84,17 @@ pub async fn web_logout(
     jar: CookieJar,
 ) -> Result<impl IntoResponse, AppError> {
     let refresh_token = jar
-        .get("refresh_token")
+        .get(REFRESH_COOKIE_NAME)
         .map(|c| c.value().to_string())
         .ok_or(DomainError::Unauthorized)?;
 
     state.logout.execute(LogoutInput { refresh_token }).await?;
 
-    let cookie = Cookie::build(("refresh_token", ""))
-        .http_only(true)
-        .secure(true)
-        .same_site(SameSite::Strict)
-        .path("/web/auth/refresh")
-        .max_age(time::Duration::seconds(0))
+    let removal = Cookie::build((REFRESH_COOKIE_NAME, ""))
+        .path(REFRESH_COOKIE_PATH)
         .build();
 
-    Ok((jar.remove(cookie), StatusCode::NO_CONTENT))
+    Ok((jar.remove(removal), StatusCode::NO_CONTENT))
 }
 
 pub async fn mobile_logout(
@@ -144,7 +134,7 @@ pub async fn web_refresh(
     jar: CookieJar,
 ) -> Result<impl IntoResponse, AppError> {
     let refresh_token = jar
-        .get("refresh_token")
+        .get(REFRESH_COOKIE_NAME)
         .map(|c| c.value().to_string())
         .ok_or(crate::domain::error::DomainError::Unauthorized)?;
 
@@ -153,16 +143,8 @@ pub async fn web_refresh(
         .execute(RefreshTokenInput { refresh_token })
         .await?;
 
-    let cookie = Cookie::build(("refresh_token", output.refresh_token))
-        .http_only(true)
-        .secure(true)
-        .same_site(SameSite::Strict)
-        .path("/web/auth/refresh")
-        .max_age(time::Duration::days(30))
-        .build();
-
     Ok((
-        jar.add(cookie),
+        jar.add(refresh_cookie(output.refresh_token)),
         Json(WebLoginResponse {
             user_id: output.user_id,
             access_token: output.access_token,
@@ -191,4 +173,14 @@ pub async fn sign_up(
             refresh_token: output.refresh_token,
         }),
     ))
+}
+
+fn refresh_cookie(value: String) -> Cookie<'static> {
+    Cookie::build((REFRESH_COOKIE_NAME, value))
+        .http_only(true)
+        .secure(true)
+        .same_site(SameSite::Strict)
+        .path(REFRESH_COOKIE_PATH)
+        .max_age(time::Duration::days(REFRESH_TOKEN_TTL_DAYS))
+        .build()
 }

@@ -15,7 +15,7 @@ impl RefreshTokenId {
 pub struct TokenHash(String);
 
 impl TokenHash {
-    pub fn from_hash(hash: impl Into<String>) -> Self {
+    pub fn from_hashed(hash: impl Into<String>) -> Self {
         Self(hash.into())
     }
 

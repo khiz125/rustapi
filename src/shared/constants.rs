@@ -1,0 +1,3 @@
+pub const REFRESH_TOKEN_TTL_DAYS: i64 = 30;
+pub const ACCESS_TOKEN_TTL_SECS: u64 = 60 * 15;
+pub const REFRESH_REUSE_GRACE_SECS: i64 = 30;

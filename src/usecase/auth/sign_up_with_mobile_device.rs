@@ -147,7 +147,7 @@ mod tests {
         RefreshToken {
             id: RefreshTokenId::new(1),
             user_id: UserId::new(1),
-            token_hash: TokenHash::from_hash("hash"),
+            token_hash: TokenHash::from_hashed("hash"),
             expires_at: Utc::now() + chrono::Duration::days(30),
             created_at: Utc::now(),
             revoked_at: None,
@@ -174,7 +174,7 @@ mod tests {
 
     fn make_existing_user() -> User {
         let name = UserName::new("user_test1234").unwrap();
-        let device_id = DeviceId::new("test-device-id-12345678");
+        let device_id = DeviceId::new("test-device-id-12345678").unwrap();
         let new_user = NewUser::new_mobile_device(name, device_id);
         to_user(new_user, 1)
     }
