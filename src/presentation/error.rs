@@ -109,6 +109,10 @@ impl IntoResponse for AppError {
             },
             UsecaseError::Repository(e) => {
                 match &e {
+                    RepositoryError::Conflict => tracing::error!("unhandled rpository conflict"),
+                    RepositoryError::NotFoundAfterConflict => {
+                        tracing::error!("{}", e);
+                    }
                     RepositoryError::DatabaseError(m) => tracing::error!("database error: {}", m),
                     RepositoryError::DataIntegrityError(m) => {
                         tracing::error!("data integrity error: {}", m)

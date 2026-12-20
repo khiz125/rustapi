@@ -1,9 +1,10 @@
 use crate::domain::refresh_token::repository::RefreshTokenRepository;
+use crate::domain::repo_error::RepositoryError;
 use crate::domain::user::new_user::NewUser;
 use crate::domain::user::repository::UserRepository;
 use crate::domain::user::vo::{DeviceId, UserName};
 use crate::shared::auth::JwtSecret;
-use crate::usecase::auth::token::{generate_refresh_token, hash_refresh_token, issue_token};
+use crate::usecase::auth::token::{generate_refresh_token, hash_refresh_token, issue_tokens};
 use crate::usecase::error::UsecaseError;
 
 use chrono::Utc;
@@ -67,19 +68,13 @@ where
                 .await
                 .map_err(UsecaseError::Repository)?
             {
-                let access_token = issue_token(
-                    existing.id.value(),
+                let (access_token, refresh_token) = issue_tokens(
+                    existing.id,
                     &self.jwt_secret,
                     existing.plan.as_str(),
-                )?;
-                let refresh_token = generate_refresh_token();
-                let token_hash = hash_refresh_token(&refresh_token);
-                let expires_at = Utc::now() + chrono::Duration::days(30);
-
-                self.refresh_token_repository
-                    .create(existing.id, token_hash, expires_at)
-                    .await
-                    .map_err(UsecaseError::Repository)?;
+                    &*self.refresh_token_repository,
+                )
+                .await?;
 
                 return Ok(SignUpWithMobileDeviceOutput {
                     user_id: existing.id.value(),
@@ -94,22 +89,47 @@ where
             .name
             .unwrap_or_else(|| format!("user_{}", &device_id.short()));
         let user_name = UserName::new(name).map_err(UsecaseError::Domain)?;
+        let lookup_id = device_id.clone();
         let new_user = NewUser::new_mobile_device(user_name, device_id);
-        let created = self
-            .user_repository
-            .create(new_user)
-            .await
-            .map_err(UsecaseError::Repository)?;
-        let access_token =
-            issue_token(created.id.value(), &self.jwt_secret, created.plan.as_str())?;
-        let refresh_token = generate_refresh_token();
-        let token_hash = hash_refresh_token(&refresh_token);
-        let expires_at = Utc::now() + chrono::Duration::days(30);
 
-        self.refresh_token_repository
-            .create(created.id, token_hash, expires_at)
-            .await
-            .map_err(UsecaseError::Repository)?;
+        let created = match self.user_repository.create(new_user).await {
+            Ok(u) => u,
+            Err(RepositoryError::Conflict) => {
+                let existing = self
+                    .user_repository
+                    .find_by_device_id(&lookup_id)
+                    .await
+                    .map_err(UsecaseError::Repository)?
+                    .ok_or(UsecaseError::Repository(
+                        RepositoryError::NotFoundAfterConflict,
+                    ))?;
+
+                let (access_token, refresh_token) = issue_tokens(
+                    existing.id,
+                    &self.jwt_secret,
+                    existing.plan.as_str(),
+                    &*self.refresh_token_repository,
+                )
+                .await?;
+
+                return Ok(SignUpWithMobileDeviceOutput {
+                    user_id: existing.id.value(),
+                    access_token,
+                    refresh_token,
+                    is_new_user: false,
+                });
+            }
+            Err(e) => return Err(UsecaseError::Repository(e)),
+        };
+
+        let (access_token, refresh_token) = issue_tokens(
+            created.id,
+            &self.jwt_secret,
+            created.plan.as_str(),
+            &*self.refresh_token_repository,
+        )
+        .await?;
+
         Ok(SignUpWithMobileDeviceOutput {
             user_id: created.id.value(),
             access_token,
@@ -224,5 +244,65 @@ mod tests {
 
         assert_eq!(result.user_id, 1);
         assert!(!result.is_new_user);
+    }
+
+    #[tokio::test]
+    async fn conflict_then_existing_user_logs_in() {
+        let mut mock = MockUserRepository::new();
+        let mut mock_rt = MockRefreshTokenRepository::new();
+
+        mock.expect_find_by_device_id().times(2).returning({
+            let mut call = 0;
+            move |_| {
+                call += 1;
+                if call == 1 {
+                    Ok(None)
+                } else {
+                    Ok(Some(make_existing_user()))
+                }
+            }
+        });
+        mock.expect_create()
+            .returning(|_| Err(RepositoryError::Conflict));
+        mock_rt
+            .expect_create()
+            .returning(|_, _, _| Ok(make_refresh_token()));
+
+        let result = make_usecase(mock, mock_rt)
+            .execute(SignUpWithMobileDeviceInput {
+                device_id: "test-device-id-123".to_string(),
+                name: None,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(result.user_id, 1);
+        assert!(!result.is_new_user);
+    }
+
+    #[tokio::test]
+    async fn conflict_but_user_not_found() {
+        let mut mock = MockUserRepository::new();
+        let mock_rt = MockRefreshTokenRepository::new();
+
+        mock.expect_find_by_device_id()
+            .times(2)
+            .returning(|_| Ok(None));
+        mock.expect_create()
+            .returning(|_| Err(RepositoryError::Conflict));
+
+        let result = make_usecase(mock, mock_rt)
+            .execute(SignUpWithMobileDeviceInput {
+                device_id: "test-device-id-123".to_string(),
+                name: None,
+            })
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(UsecaseError::Repository(
+                RepositoryError::NotFoundAfterConflict
+            ))
+        ));
     }
 }

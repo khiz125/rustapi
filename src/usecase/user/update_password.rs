@@ -1,4 +1,5 @@
 use crate::domain::error::DomainError;
+use crate::domain::refresh_token::repository::RefreshTokenRepository;
 use crate::domain::user::repository::UserRepository;
 use crate::domain::user::user_auth::AuthMethod;
 use crate::domain::user::vo::UserId;
@@ -17,20 +18,25 @@ pub trait UpdatePasswordUsecase: Send + Sync {
     async fn execute(&self, input: UpdatePasswordInput) -> Result<(), UsecaseError>;
 }
 
-pub struct UpdatePasswordUsecaseImpl<R: UserRepository> {
+pub struct UpdatePasswordUsecaseImpl<R: UserRepository, RT: RefreshTokenRepository> {
     user_repository: Arc<R>,
+    refresh_token_repository: Arc<RT>,
 }
 
-impl<R: UserRepository> UpdatePasswordUsecaseImpl<R> {
-    pub fn new(user_repository: Arc<R>) -> Self {
-        Self { user_repository }
+impl<R: UserRepository, RT: RefreshTokenRepository> UpdatePasswordUsecaseImpl<R, RT> {
+    pub fn new(user_repository: Arc<R>, refresh_token_repository: Arc<RT>) -> Self {
+        Self {
+            user_repository,
+            refresh_token_repository,
+        }
     }
 }
 
 #[async_trait::async_trait]
-impl<R> UpdatePasswordUsecase for UpdatePasswordUsecaseImpl<R>
+impl<R, RT> UpdatePasswordUsecase for UpdatePasswordUsecaseImpl<R, RT>
 where
     R: UserRepository + Send + Sync,
+    RT: RefreshTokenRepository + Send + Sync,
 {
     async fn execute(&self, input: UpdatePasswordInput) -> Result<(), UsecaseError> {
         let user_id = UserId::new(input.user_id);
@@ -62,6 +68,11 @@ where
             .await
             .map_err(UsecaseError::Repository)?;
 
+        self.refresh_token_repository
+            .revoke_all_for_user(user_id)
+            .await
+            .map_err(UsecaseError::Repository)?;
+
         Ok(())
     }
 }
@@ -69,6 +80,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::refresh_token::repository::MockRefreshTokenRepository;
+    use crate::domain::repo_error::RepositoryError;
     use crate::domain::user::User;
     use crate::domain::user::repository::MockUserRepository;
     use crate::domain::user::user_auth::UserAuth;
@@ -78,8 +91,11 @@ mod tests {
     use crate::usecase::auth::password_crypto::hash_password;
     use std::sync::Arc;
 
-    fn make_usecase(mock: MockUserRepository) -> UpdatePasswordUsecaseImpl<MockUserRepository> {
-        UpdatePasswordUsecaseImpl::new(Arc::new(mock))
+    fn make_usecase(
+        mock: MockUserRepository,
+        mock_rt: MockRefreshTokenRepository,
+    ) -> UpdatePasswordUsecaseImpl<MockUserRepository, MockRefreshTokenRepository> {
+        UpdatePasswordUsecaseImpl::new(Arc::new(mock), Arc::new(mock_rt))
     }
 
     fn make_user(raw_password: &str) -> User {
@@ -110,11 +126,16 @@ mod tests {
     #[tokio::test]
     async fn success() {
         let mut mock = MockUserRepository::new();
+        let mut mock_rt = MockRefreshTokenRepository::new();
         mock.expect_find_by_id()
             .returning(|_| Ok(Some(make_user("password123"))));
         mock.expect_save_auth().returning(|_| Ok(()));
+        mock_rt
+            .expect_revoke_all_for_user()
+            .times(1)
+            .returning(|_| Ok(()));
 
-        let result = make_usecase(mock)
+        let result = make_usecase(mock, mock_rt)
             .execute(UpdatePasswordInput {
                 user_id: 1,
                 current_password: "password123".to_string(),
@@ -126,12 +147,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn user_not_found() {
+        let mut mock = MockUserRepository::new();
+        let mock_rt = MockRefreshTokenRepository::new();
+        mock.expect_find_by_id().returning(|_| Ok(None));
+        // save_auth と revoke_all_for_user は未設定 = 呼ばれたら失敗
+
+        let result = make_usecase(mock, mock_rt)
+            .execute(UpdatePasswordInput {
+                user_id: 1,
+                current_password: "password123".to_string(),
+                new_password: "newpassword456".to_string(),
+            })
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(UsecaseError::Domain(DomainError::UserNotFound))
+        ));
+    }
+
+    #[tokio::test]
     async fn incorrect_password() {
         let mut mock = MockUserRepository::new();
+        let mock_rt = MockRefreshTokenRepository::new();
         mock.expect_find_by_id()
             .returning(|_| Ok(Some(make_user("password123"))));
 
-        let result = make_usecase(mock)
+        let result = make_usecase(mock, mock_rt)
             .execute(UpdatePasswordInput {
                 user_id: 1,
                 current_password: "wrong_pssword".to_string(),
@@ -148,10 +191,11 @@ mod tests {
     #[tokio::test]
     async fn oauth_user_cannot_update_password() {
         let mut mock = MockUserRepository::new();
+        let mock_rt = MockRefreshTokenRepository::new();
         mock.expect_find_by_id()
             .returning(|_| Ok(Some(make_oauth_user())));
 
-        let result = make_usecase(mock)
+        let result = make_usecase(mock, mock_rt)
             .execute(UpdatePasswordInput {
                 user_id: 1,
                 current_password: "pass".to_string(),
@@ -162,6 +206,32 @@ mod tests {
         assert!(matches!(
             result,
             Err(UsecaseError::Domain(DomainError::NotPasswordAuthUser))
+        ));
+    }
+
+    #[tokio::test]
+    async fn revoke_failure_is_propagated() {
+        let mut mock = MockUserRepository::new();
+        let mut mock_rt = MockRefreshTokenRepository::new();
+        mock.expect_find_by_id()
+            .returning(|_| Ok(Some(make_user("password123"))));
+        mock.expect_save_auth().returning(|_| Ok(()));
+        mock_rt
+            .expect_revoke_all_for_user()
+            .times(1)
+            .returning(|_| Err(RepositoryError::DatabaseError(String::new())));
+
+        let result = make_usecase(mock, mock_rt)
+            .execute(UpdatePasswordInput {
+                user_id: 1,
+                current_password: "password123".to_string(),
+                new_password: "newpassword456".to_string(),
+            })
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(UsecaseError::Repository(RepositoryError::DatabaseError(_)))
         ));
     }
 }

@@ -1,10 +1,12 @@
+use crate::domain::error::DomainError;
+use crate::domain::refresh_token;
 use crate::domain::refresh_token::repository::RefreshTokenRepository;
+use crate::domain::repo_error::RepositoryError;
 use crate::domain::user::NewUser;
 use crate::domain::user::repository::UserRepository;
 use crate::domain::user::vo::{Email, OAuthProvider, ProviderUserId, UserName};
 use crate::shared::auth::JwtSecret;
 use crate::usecase::auth::token::issue_tokens;
-
 use crate::usecase::error::UsecaseError;
 
 use std::sync::Arc;
@@ -91,12 +93,39 @@ where
             .map(Email::new)
             .transpose()
             .map_err(UsecaseError::Domain)?;
+        let provider = input.provider.clone();
+        let lookup_id = provider_user_id.clone();
         let new_user = NewUser::new_oauth(name, email, input.provider, provider_user_id);
-        let created = self
-            .user_repository
-            .create(new_user)
-            .await
-            .map_err(UsecaseError::Repository)?;
+
+        let created = match self.user_repository.create(new_user).await {
+            Ok(u) => u,
+            Err(RepositoryError::Conflict) => {
+                let existing = self
+                    .user_repository
+                    .find_by_provider(&provider, &lookup_id)
+                    .await
+                    .map_err(UsecaseError::Repository)?
+                    .ok_or(UsecaseError::Repository(
+                        RepositoryError::NotFoundAfterConflict,
+                    ))?;
+
+                let (access_token, refresh_token) = issue_tokens(
+                    existing.id,
+                    &self.jwt_secret,
+                    existing.plan.as_str(),
+                    &*self.refresh_token_repository,
+                )
+                .await?;
+
+                return Ok(SignUpWithOAuthOutput {
+                    user_id: existing.id.value(),
+                    access_token,
+                    refresh_token,
+                    is_new_user: false,
+                });
+            }
+            Err(e) => return Err(UsecaseError::Repository(e)),
+        };
 
         let (access_token, refresh_token) = issue_tokens(
             created.id,

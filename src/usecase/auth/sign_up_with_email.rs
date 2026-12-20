@@ -1,5 +1,6 @@
 use crate::domain::error::DomainError;
 use crate::domain::refresh_token::repository::RefreshTokenRepository;
+use crate::domain::repo_error::RepositoryError;
 use crate::domain::user::NewUser;
 use crate::domain::user::repository::UserRepository;
 use crate::domain::user::vo::{Email, UserName};
@@ -79,7 +80,10 @@ where
             .user_repository
             .create(new_user)
             .await
-            .map_err(UsecaseError::Repository)?;
+            .map_err(|e| match e {
+                RepositoryError::Conflict => UsecaseError::Domain(DomainError::EmailAlreadyExists),
+                other => UsecaseError::Repository(other),
+            })?;
 
         let (access_token, refresh_token) = issue_tokens(
             created.id,

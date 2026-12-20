@@ -1,4 +1,5 @@
 use crate::domain::error::DomainError;
+use crate::domain::repo_error::RepositoryError;
 use crate::domain::subscription::repository::SubscriptionRepository;
 use crate::domain::subscription::vo::{ProviderSubscriptionId, SubscriptionProvider};
 use crate::domain::user::repository::UserRepository;
@@ -82,7 +83,12 @@ where
                 input.expires_at,
             )
             .await
-            .map_err(UsecaseError::Repository)?;
+            .map_err(|e| match e {
+                RepositoryError::Conflict => {
+                    UsecaseError::Domain(DomainError::SubscriptionAlreadyExists)
+                }
+                other => UsecaseError::Repository(other),
+            })?;
 
         self.user_repository
             .update_plan(user_id, UserPlan::Premium, Some(input.expires_at))

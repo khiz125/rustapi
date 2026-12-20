@@ -75,7 +75,10 @@ async fn main() {
             refresh_token_repository.clone(),
             jwt_secret.clone(),
         )),
-        update_password: Arc::new(UpdatePasswordUsecaseImpl::new(user_repository.clone())),
+        update_password: Arc::new(UpdatePasswordUsecaseImpl::new(
+            user_repository.clone(),
+            refresh_token_repository.clone(),
+        )),
         update_name: Arc::new(UpdateNameUsecaseImpl::new(user_repository.clone())),
         update_plan: Arc::new(UpdatePlanUsecaseImpl::new(user_repository.clone())),
         get_me: Arc::new(GetMeUsecaseImpl::new(user_repository.clone())),
